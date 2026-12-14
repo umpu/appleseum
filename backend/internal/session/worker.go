@@ -168,6 +168,7 @@ func (w *Workspace) download() bool {
 		_, err = transfer(ctx, partial, lib.Progress(job.Id), applekit.DownloadOptions{
 			MaxBytes:    library.MaxTransferBytes,
 			IdleTimeout: 2 * time.Minute,
+			Segments:    w.r.cfg.DownloadSegments,
 			BeforeWrite: func(total int64) error {
 				var e error
 				unreserve, e = lib.ReserveDownload(total)

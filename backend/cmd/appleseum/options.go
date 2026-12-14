@@ -13,11 +13,17 @@ import (
 	"appleseum/backend/internal/product"
 )
 
+const (
+	defaultSegments = 4
+	maxSegments     = 16
+)
+
 // options is the validated command line.
 type options struct {
 	settings, public, sharedLibrary bool
 	debug                           debugMode
 	data                            string
+	segments                        int
 	resolver                        hosting.Resolver
 	// http and https are host:port; https is empty in public mode, where a proxy terminates TLS.
 	http, https string
@@ -32,6 +38,7 @@ func parseOptions(args []string) (options, error) {
 	flags.BoolVar(&o.public, "public", false, "use separate browser sessions behind an HTTPS reverse proxy")
 	flags.BoolVar(&o.sharedLibrary, "shared-library", false, "share the local library among all users in public mode")
 	flags.StringVar(&o.data, "data", "", "store runtime data in `PATH`")
+	flags.IntVar(&o.segments, "segments", defaultSegments, "fetch each IPA over this many parallel connections (1 disables)")
 	flags.StringVar(&o.http, "http", product.DefaultHttpPort, "HTTP listen address")
 	flags.StringVar(&o.https, "https", product.DefaultManifestPort, "HTTPS listen address")
 	flags.TextVar(&o.resolver, "localhost-resolver", hosting.Bonjour, "hostname resolver for same-device installation in iSH")
@@ -50,6 +57,8 @@ func parseOptions(args []string) (options, error) {
 	switch {
 	case explicitData && o.data == "":
 		return o, errors.New("--data must not be empty")
+	case o.segments < 1 || o.segments > maxSegments:
+		return o, fmt.Errorf("--segments must be between 1 and %d", maxSegments)
 	case o.public && (o.debug == debugWeb || explicitHttps):
 		return o, errors.New("--public cannot be combined with --debug=web or --https")
 	case o.sharedLibrary && !o.public:
@@ -149,6 +158,12 @@ Options:
     Default: Windows: %%LOCALAPPDATA%%\%[1]s\data
              macOS: ~/Library/Application Support/%[1]s
              Linux, Android (Termux), iOS/iPadOS (iSH): ~/.local/share/%[4]s
+
+  --segments N
+    Fetch each IPA over N parallel connections, each reading a byte range.
+    Helps on high-latency links such as mobile networks. A CDN that ignores
+    Range headers falls back to a single connection. 1 disables parallelism.
+    Default: 4; allowed range: 1–16
 
   --settings
     Enable the settings tab and its API.

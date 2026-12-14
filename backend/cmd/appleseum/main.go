@@ -87,18 +87,19 @@ func run() error {
 	addresses := inventory(startupCtx, o, ish)
 	initialize := rawlog.Begin("startup server.New")
 	service, err := app.New(app.Config{
-		Admin:         o.settings,
-		Debug:         o.debug == debugWeb,
-		Ish:           ish,
-		Public:        o.public,
-		SharedLibrary: o.sharedLibrary,
-		DataDir:       dir,
-		Web:           frontend.Assets(),
-		Hosts:         addresses.hosts,
-		Resolver:      o.resolver,
-		BonjourName:   addresses.bonjour,
-		HttpPort:      port(o.http),
-		ManifestPort:  port(o.https),
+		Admin:            o.settings,
+		Debug:            o.debug == debugWeb,
+		Ish:              ish,
+		Public:           o.public,
+		SharedLibrary:    o.sharedLibrary,
+		DownloadSegments: o.segments,
+		DataDir:          dir,
+		Web:              frontend.Assets(),
+		Hosts:            addresses.hosts,
+		Resolver:         o.resolver,
+		BonjourName:      addresses.bonjour,
+		HttpPort:         port(o.http),
+		ManifestPort:     port(o.https),
 	})
 	if err != nil {
 		return fmt.Errorf("open data directory %q: %w", dir, err)

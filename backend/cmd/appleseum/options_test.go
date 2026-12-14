@@ -30,6 +30,9 @@ func TestParseOptions(t *testing.T) {
 		{"--localhost-resolver", "other"},
 		{"--localhost-resolver", ""},
 		{"--data", ""},
+		{"--segments", "0"},
+		{"--segments", "17"},
+		{"--segments", "many"},
 	} {
 		if _, err := parseOptions(args); err == nil {
 			t.Fatalf("parseOptions(%q) accepted invalid options", args)
@@ -41,6 +44,12 @@ func TestParseOptions(t *testing.T) {
 	o, err = parseOptions([]string{"--localhost-resolver=nip"})
 	if err != nil || o.resolver != "nip" {
 		t.Fatalf("nip options = %+v, %v", o, err)
+	}
+	if o, err = parseOptions(nil); err != nil || o.segments != defaultSegments {
+		t.Fatalf("default segments = %+v, %v", o, err)
+	}
+	if o, err = parseOptions([]string{"--segments", "6"}); err != nil || o.segments != 6 {
+		t.Fatalf("segments option = %+v, %v", o, err)
 	}
 	usage(io.Discard)
 }

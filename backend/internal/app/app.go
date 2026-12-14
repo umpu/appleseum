@@ -37,6 +37,8 @@ type Config struct {
 	Ish           bool
 	Public        bool
 	SharedLibrary bool
+	// DownloadSegments is the number of parallel connections per download.
+	DownloadSegments int
 	// Web is the built interface; nil serves the API only.
 	Web          fs.FS
 	Hosts        []string
@@ -118,10 +120,11 @@ func New(cfg Config) (app *App, err error) {
 	limiter := new(api.Limiter)
 	a.registry, err = session.New(a.trace(ctx), session.Config{
 		Public: cfg.Public, SharedLibrary: cfg.SharedLibrary, Admin: cfg.Admin, Debug: cfg.Debug, Ish: cfg.Ish,
-		Apple:      cfg.Apple,
-		AllowLogin: func(login string) bool { return limiter.Allow(api.Login, "login:"+login) },
-		Report:     a.debug.SystemError,
-		Trace:      a.trace,
+		DownloadSegments: cfg.DownloadSegments,
+		Apple:            cfg.Apple,
+		AllowLogin:       func(login string) bool { return limiter.Allow(api.Login, "login:"+login) },
+		Report:           a.debug.SystemError,
+		Trace:            a.trace,
 	}, a.db, lib)
 	if err != nil {
 		return nil, err

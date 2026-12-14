@@ -29,6 +29,9 @@ const (
 
 type Config struct {
 	Public, SharedLibrary, Admin, Debug, Ish bool
+	// DownloadSegments is the number of byte ranges a download fetches at
+	// once; below 2 the asset is streamed over one connection.
+	DownloadSegments int
 	// Apple signs in and reopens sessions; nil talks to Apple.
 	Apple account.Apple
 	// AllowLogin limits sign-in attempts per login name.

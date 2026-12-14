@@ -26,6 +26,10 @@ const (
 	DefaultMaxIdleConns        = 32
 	DefaultMaxIdleConnsPerHost = 4
 	DefaultMaxConnsPerHost     = 4
+	// Segmented downloads hold one socket per byte range, and several
+	// transfers of one account may run at once.
+	SeparateMaxIdleConnsPerHost = 8
+	SeparateMaxConnsPerHost     = 24
 )
 
 // NewClient isolates pools by TLS profile; a nil jar creates a private cookie jar.
@@ -38,6 +42,9 @@ func NewClient(jar http.CookieJar) *http.Client {
 type ClientOptions struct {
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	RootCas     *x509.CertPool
+	// alpn overrides the ClientHello offer of a transport: the HTTP/1.1 pool
+	// must not accept an HTTP/2 connection.
+	alpn []string
 }
 
 // NewClientWithOptions retains the real TLS profiles, verification and pools.
@@ -51,22 +58,34 @@ func NewClientWithOptions(jar http.CookieJar, options ClientOptions) *http.Clien
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetHTTP2(true)
+	// A segmented transfer wants a socket per byte range, not HTTP/2 streams
+	// of one connection, so requests marked by WithSeparateConnection use an
+	// HTTP/1.1 pool of the same profile.
+	separate := new(http.Protocols)
+	separate.SetHTTP1(true)
 	rt := &roundTripper{}
 	for i := range rt.transports {
 		profile := Profile(i)
-		rt.transports[i] = &http.Transport{
-			DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return profile.dialTls(ctx, network, addr, options)
-			},
-			Protocols:           protocols,
-			DisableCompression:  true, // Preserve the actor's explicit Accept-Encoding.
-			MaxIdleConns:        DefaultMaxIdleConns,
-			MaxIdleConnsPerHost: DefaultMaxIdleConnsPerHost,
-			MaxConnsPerHost:     DefaultMaxConnsPerHost,
-			IdleConnTimeout:     DefaultIdleConnTimeout,
-		}
+		rt.transports[i] = transportFor(profile, options, protocols, DefaultMaxIdleConnsPerHost, DefaultMaxConnsPerHost)
+		single := options
+		single.alpn = []string{"http/1.1"}
+		rt.separate[i] = transportFor(profile, single, separate, SeparateMaxIdleConnsPerHost, SeparateMaxConnsPerHost)
 	}
 	return &http.Client{Jar: jar, Timeout: DefaultRequestTimeout, Transport: rt}
+}
+
+func transportFor(profile Profile, options ClientOptions, protocols *http.Protocols, idlePerHost, perHost int) *http.Transport {
+	return &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return profile.dialTls(ctx, network, addr, options)
+		},
+		Protocols:           protocols,
+		DisableCompression:  true, // Preserve the actor's explicit Accept-Encoding.
+		MaxIdleConns:        DefaultMaxIdleConns,
+		MaxIdleConnsPerHost: idlePerHost,
+		MaxConnsPerHost:     perHost,
+		IdleConnTimeout:     DefaultIdleConnTimeout,
+	}
 }
 
 // NoRedirect copies the client, sharing its transport and jar while changing redirect policy.
@@ -90,6 +109,7 @@ func IsAppleUrl(raw string) bool {
 
 type roundTripper struct {
 	transports [MacAppStore + 1]*http.Transport
+	separate   [MacAppStore + 1]*http.Transport
 }
 
 func (rt *roundTripper) roundTrip(req *http.Request) (*http.Response, error) {
@@ -104,11 +124,17 @@ func (rt *roundTripper) roundTrip(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Header.Set("User-Agent", UserAgentFor(req.Context()))
 	}
+	if separateFromContext(req.Context()) {
+		return rt.separate[profile].RoundTrip(req)
+	}
 	return rt.transports[profile].RoundTrip(req)
 }
 
 func (rt *roundTripper) CloseIdleConnections() {
 	for _, transport := range rt.transports {
+		transport.CloseIdleConnections()
+	}
+	for _, transport := range rt.separate {
 		transport.CloseIdleConnections()
 	}
 }
@@ -137,7 +163,7 @@ func (p Profile) dialTls(ctx context.Context, network, addr string, options Clie
 			return nil, err
 		}
 	}
-	conn, err := p.connectionWithRoots(raw, host, roots)
+	conn, err := p.connectionWithAlpn(raw, host, roots, options.alpn)
 	if err != nil {
 		raw.Close()
 		return nil, err

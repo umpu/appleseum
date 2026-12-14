@@ -17,6 +17,10 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 )
 
+const (
+	progressInterval = 200 * time.Millisecond
+)
+
 // Download is a licensed transfer detached from the mutable Apple session.
 // Separate prepared transfers may run concurrently, even after ForgetSecrets.
 type Download func(context.Context, string, func(DownloadProgress), DownloadOptions) (string, error)
@@ -26,6 +30,9 @@ type DownloadOptions struct {
 	IdleTimeout time.Duration
 	BeforeWrite func(total int64) error
 	CheckSpace  func() error
+	// Segments splits the asset into this many byte ranges fetched at once.
+	// Values below 2 keep the ordinary single request.
+	Segments int
 }
 
 var ErrDownloadTooLarge = fmt.Errorf("download exceeds size limit")
@@ -114,6 +121,13 @@ func (s *Session) fetchToFile(ctx context.Context, url, path, expectedMd5 string
 }
 
 func (s *Session) fetchToFileWithOptions(ctx context.Context, url, path, expectedMd5 string, options DownloadOptions, progress func(int64, int64)) (err error) {
+	if options.Segments >= 2 {
+		// A CDN without byte ranges leaves handled false; stream it below.
+		handled, rangeErr := s.fetchRanges(ctx, url, path, expectedMd5, options, progress)
+		if handled {
+			return rangeErr
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var idle *time.Timer

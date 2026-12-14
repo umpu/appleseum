@@ -43,6 +43,19 @@ func WithProfile(ctx context.Context, profile Profile) context.Context {
 	return context.WithValue(ctx, profileKey{}, profile)
 }
 
+type separateKey struct{}
+
+// WithSeparateConnection asks for an HTTP/1.1 socket instead of an HTTP/2
+// stream, so several requests to one host run over different connections.
+func WithSeparateConnection(ctx context.Context) context.Context {
+	return context.WithValue(ctx, separateKey{}, true)
+}
+
+func separateFromContext(ctx context.Context) bool {
+	separate, _ := ctx.Value(separateKey{}).(bool)
+	return separate
+}
+
 func profileFromContext(ctx context.Context) Profile {
 	profile, _ := ctx.Value(profileKey{}).(Profile)
 	return profile
@@ -103,13 +116,25 @@ func (p Profile) connection(conn net.Conn, host string) (*utls.UConn, error) {
 }
 
 func (p Profile) connectionWithRoots(conn net.Conn, host string, roots *x509.CertPool) (*utls.UConn, error) {
+	return p.connectionWithAlpn(conn, host, roots, nil)
+}
+
+// connectionWithAlpn overrides the ALPN offer: the HTTP/1.1 pool must not let
+// the server negotiate HTTP/2 that its transport cannot speak.
+func (p Profile) connectionWithAlpn(conn net.Conn, host string, roots *x509.CertPool, alpn []string) (*utls.UConn, error) {
 	spec, err := p.clientHelloSpec()
 	if err != nil {
 		return nil, err
 	}
 	for _, extension := range spec.Extensions {
-		if sni, ok := extension.(*utls.SNIExtension); ok {
+		switch extension := extension.(type) {
+		case *utls.SNIExtension:
+			sni := extension
 			sni.ServerName = host
+		case *utls.ALPNExtension:
+			if alpn != nil {
+				extension.AlpnProtocols = alpn
+			}
 		}
 	}
 	config := &utls.Config{ServerName: host, MinVersion: spec.TLSVersMin, RootCAs: roots}
