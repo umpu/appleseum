@@ -1,3 +1,55 @@
+# Appleseum — fork with parallel (segmented) downloads
+
+Fork of [hyperion-cs/appleseum](https://github.com/hyperion-cs/appleseum) taken at commit
+[`5d7a0f6`](https://github.com/hyperion-cs/appleseum/commit/5d7a0f6) ("Stabilize data paths").
+Everything below the spoiler is the upstream project: the credit, the documentation and the
+licence ([Apache License 2.0](LICENSE)) belong to its author.
+
+## What this fork changes
+
+One feature only: an IPA is downloaded over several connections at once instead of one.
+
+On mobile networks a single TCP connection rarely fills the link — most of the time is spent
+waiting for round trips rather than receiving bytes. This fork splits the asset into byte ranges
+and fetches them in parallel, so the transfer is limited by bandwidth instead of latency.
+
+- **`--segments N`** — how many connections to use per download, `4` by default, `1..16` allowed
+  (`1` keeps the original single-connection behaviour).
+- Every asset is split, regardless of its size.
+- A one-byte probe first checks that the CDN honours `Range`. If it does not, the download
+  automatically falls back to the original single request.
+- Ranges are fetched over an HTTP/1.1 transport with its own ALPN offer, so each range gets its
+  own socket instead of sharing one HTTP/2 connection. The Apple TLS fingerprint, cookies and DNS
+  handling are unchanged.
+- Progress, speed, the idle timeout, the size limit, the free-space checks and the MD5
+  verification all keep working: progress sums the connections, and the checksum is read from the
+  finished file.
+- Covered by tests against the synthetic Apple backend: parallel sockets, byte-exact assembly,
+  fallback, checksum mismatch, size and idle limits, verified HTTPS.
+
+### Running it
+
+```console
+appleseum.exe --segments 4
+```
+
+Everything else — modes, installers, data directory, public mode — works as described in the
+upstream documentation below.
+
+### Building on Windows
+
+```console
+npm ci --prefix frontend
+set APPLESEUM_VERSION=1.0.0-fork.1
+node scripts/backend_build.js
+```
+
+The binary is written to `build\appleseum.exe`; `--frontend-only` builds just the embedded web
+interface. Go 1.27 or newer and Node 24 or newer are required.
+
+<details>
+<summary><b>Original upstream README (hyperion-cs/appleseum at 5d7a0f6)</b></summary>
+
 # Appleseum
 [README на русском](README_RU.md) · [Apache License 2.0](LICENSE)
 
@@ -158,7 +210,6 @@ Assuming you have already [installed Appleseum](#3-install) and also [started th
 | `--public`              | `bool`        | `false`                          | Use separate browser sessions. Disable the built-in https listener and serve everything on `--http`. Requires a reverse proxy with a valid https certificate for the entire utility. Cannot be combined with `--debug=web` or `--https`. See [section 2.2](#2.2-public-server). |
 | `--shared-library`      | `bool`        | `false`                          | Share the local library among all users; otherwise, show only the current account’s apps. Requires `--public`. Other accounts’ apps remain read-only.                                                                                                                                                                                                                                     |
 | `--data path` | `string` | Windows: `%LOCALAPPDATA%\Appleseum\data`<br>macOS: `~/Library/Application Support/Appleseum`<br>Linux, Android (Termux), iOS/iPadOS (iSH): `~/.local/share/appleseum` | Runtime data directory. Linux, Android (Termux) and iOS/iPadOS (iSH) respect an absolute `XDG_DATA_HOME`. The selected absolute path is printed at startup. |
-| `--segments N` | `int` | `4` | Fetch each IPA over N parallel connections, each reading its own byte range. Helps on high-latency links such as mobile networks. 1 disables parallelism; a CDN that ignores Range falls back to one connection. |
 | `--settings`            | `bool`        | `false`                          | Enable the settings tab and its API.                                                                                                                                                                                                                                                                                         |
 | `--debug[=web\|raw]`    | `string`      | —                                | `--debug` or `--debug=web`: enable the debug tab, http logs and internal errors. Web logs are stored in `logs/` inside the data directory. `--debug=raw`: write process, network and database diagnostics to `debug.log` in the current directory, without the debug tab. Only web mode is incompatible with `--public`. |
 | `-h, --help`            | —             | —                                | Show this help and exit.                                                                                                                                                                                                                                                                                                                 |
@@ -217,3 +268,5 @@ You can use the [release workflow](.github/workflows/release.yml) as a reference
 - [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite);
 - [refraction-networking/utls](https://github.com/refraction-networking/utls);
 - [google/uuid](https://github.com/google/uuid).
+
+</details>
